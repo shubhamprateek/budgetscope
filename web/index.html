@@ -11,7 +11,9 @@
 <label>Window end, exclusive (UTC)<input id="end" required value="2026-06-01T01:00:00Z"></label>
 <label>Interval (minutes)<input id="interval" type="number" min="1" max="1440" value="15" required></label>
 <label>SLO target (%)<input id="target" inputmode="decimal" value="99.9" required></label>
+<label>What-if target (%) · optional<input id="compare-target" inputmode="decimal" placeholder="e.g. 99.5" aria-describedby="what-if-help"></label>
 </div>
+<p class="muted" id="what-if-help">Compare a second target against the same observed requests. It does not simulate changes in traffic or failures.</p>
 <label for="csv">Synthetic CSV: bucket_start,request_count,failed_count</label>
 <textarea id="csv" rows="7" spellcheck="false"></textarea>
 <label for="file">Or load synthetic CSV from your device</label><input id="file" type="file" accept=".csv,text/csv">
@@ -23,6 +25,9 @@
 <section id="results" hidden aria-labelledby="summary"><h2 id="summary">Window summary</h2><p id="scope" role="status" class="scope"></p>
 <div class="cards" id="metrics"></div>
 <p class="muted">Budget metrics use only requests in observed buckets, never estimated missing traffic. A negative remaining budget means overspend. Burn 1× means the observed error rate equals the SLO allowance. Values are rounded to six decimal places here; downloaded fractions are exact.</p>
+<div id="what-if" hidden aria-labelledby="what-if-title">
+<h3 id="what-if-title">What-if comparison</h3><p class="muted">Only the target changes. Both scenarios share the SLI and bucket coverage above. Budget status is classified exactly before the displayed values are rounded.</p>
+<div class="cards" id="scenarios"></div></div>
 <div class="actions"><button id="download" type="button" class="secondary">Download exact JSON report</button></div>
 <h3>Bucket timeline</h3><p class="muted">Bars show failed-request percentage, not uptime. Missing and zero-traffic buckets have no rate.</p>
 <div id="pageinfo" role="status"></div>

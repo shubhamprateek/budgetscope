@@ -32,11 +32,12 @@ var percentage = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,6})?$`)
 var integer = regexp.MustCompile(`^[0-9]{1,13}$`)
 
 type request struct {
-	Start           string `json:"start"`
-	End             string `json:"end"`
-	IntervalMinutes int    `json:"interval_minutes"`
-	TargetPercent   string `json:"target_percent"`
-	CSV             string `json:"csv"`
+	Start                string `json:"start"`
+	End                  string `json:"end"`
+	IntervalMinutes      int    `json:"interval_minutes"`
+	TargetPercent        string `json:"target_percent"`
+	CompareTargetPercent string `json:"compare_target_percent,omitempty"`
+	CSV                  string `json:"csv"`
 }
 
 // Quantities are exact reduced fractions plus rounded decimal text for display.
@@ -61,6 +62,17 @@ type bucket struct {
 	FailurePercent *quantity `json:"failure_percent"`
 }
 
+// A target scenario describes exactly the same observed request totals.
+// It does not estimate traffic for missing buckets or forecast future requests.
+type scenario struct {
+	TargetPercent     string    `json:"target_percent"`
+	BudgetStatus      string    `json:"budget_status"`
+	AllowedFailures   *quantity `json:"allowed_failures"`
+	RemainingFailures *quantity `json:"remaining_failures"`
+	RemainingFraction *quantity `json:"remaining_fraction"`
+	Burn              *quantity `json:"burn_ratio"`
+}
+
 type report struct {
 	Start             string    `json:"start"`
 	End               string    `json:"end"`
@@ -73,6 +85,8 @@ type report struct {
 	Requests          int64     `json:"observed_requests"`
 	Failures          int64     `json:"observed_failures"`
 	Scope             string    `json:"scope"`
+	BudgetStatus      string    `json:"budget_status"`
+	Comparison        *scenario `json:"comparison,omitempty"`
 	CoveragePercent   *quantity `json:"coverage_percent"`
 	SLIPercent        *quantity `json:"sli_percent"`
 	AllowedFailures   *quantity `json:"allowed_failures"`
@@ -123,12 +137,16 @@ func analyze(in request) (report, error) {
 	if n > maxBuckets {
 		return out, fmt.Errorf("window allows at most %d buckets", maxBuckets)
 	}
-	if !percentage.MatchString(in.TargetPercent) {
-		return out, errors.New("target must be a decimal percentage with up to six fractional digits")
+	target, err := parseTarget(in.TargetPercent)
+	if err != nil {
+		return out, fmt.Errorf("target: %w", err)
 	}
-	target, ok := new(big.Rat).SetString(in.TargetPercent)
-	if !ok || target.Sign() <= 0 || target.Cmp(ratio(100, 1)) >= 0 {
-		return out, errors.New("target must be strictly greater than 0 and below 100")
+	var comparisonTarget *big.Rat
+	if in.CompareTargetPercent != "" {
+		comparisonTarget, err = parseTarget(in.CompareTargetPercent)
+		if err != nil {
+			return out, fmt.Errorf("comparison target: %w", err)
+		}
 	}
 	if len(in.CSV) > maxCSV {
 		return out, errors.New("CSV exceeds 384 KiB")
@@ -201,18 +219,55 @@ func analyze(in request) (report, error) {
 	default:
 		out.Scope = "complete_observed_window"
 	}
-	if out.Requests == 0 {
-		return out, nil
+	baseline := calculateBudget(out.Requests, out.Failures, in.TargetPercent, target)
+	out.BudgetStatus = baseline.BudgetStatus
+	out.AllowedFailures = baseline.AllowedFailures
+	out.RemainingFailures = baseline.RemainingFailures
+	out.RemainingFraction = baseline.RemainingFraction
+	out.Burn = baseline.Burn
+	if comparisonTarget != nil {
+		comparison := calculateBudget(out.Requests, out.Failures, in.CompareTargetPercent, comparisonTarget)
+		out.Comparison = &comparison
 	}
-	out.SLIPercent = exact(percent(ratio(out.Requests-out.Failures, out.Requests)))
-	errorRate := new(big.Rat).Sub(ratio(1, 1), new(big.Rat).Quo(target, ratio(100, 1)))
-	allowed := new(big.Rat).Mul(ratio(out.Requests, 1), errorRate)
-	remaining := new(big.Rat).Sub(allowed, ratio(out.Failures, 1))
-	out.AllowedFailures = exact(allowed)
-	out.RemainingFailures = exact(remaining)
-	out.RemainingFraction = exact(new(big.Rat).Quo(remaining, allowed))
-	out.Burn = exact(new(big.Rat).Quo(ratio(out.Failures, out.Requests), errorRate))
+	if out.Requests > 0 {
+		out.SLIPercent = exact(percent(ratio(out.Requests-out.Failures, out.Requests)))
+	}
 	return out, nil
+}
+
+func parseTarget(value string) (*big.Rat, error) {
+	if !percentage.MatchString(value) {
+		return nil, errors.New("must be a decimal percentage with up to six fractional digits")
+	}
+	target, ok := new(big.Rat).SetString(value)
+	if !ok || target.Sign() <= 0 || target.Cmp(ratio(100, 1)) >= 0 {
+		return nil, errors.New("must be strictly greater than 0 and below 100")
+	}
+	return target, nil
+}
+
+func calculateBudget(requests, failures int64, label string, target *big.Rat) scenario {
+	result := scenario{TargetPercent: label, BudgetStatus: "unknown_no_traffic"}
+	if requests == 0 {
+		return result
+	}
+	errorRate := new(big.Rat).Sub(ratio(1, 1), new(big.Rat).Quo(target, ratio(100, 1)))
+	allowed := new(big.Rat).Mul(ratio(requests, 1), errorRate)
+	remaining := new(big.Rat).Sub(allowed, ratio(failures, 1))
+	// Classify using exact fractions, never the rounded decimal display.
+	switch remaining.Sign() {
+	case -1:
+		result.BudgetStatus = "overspent"
+	case 0:
+		result.BudgetStatus = "exhausted"
+	default:
+		result.BudgetStatus = "remaining"
+	}
+	result.AllowedFailures = exact(allowed)
+	result.RemainingFailures = exact(remaining)
+	result.RemainingFraction = exact(new(big.Rat).Quo(remaining, allowed))
+	result.Burn = exact(new(big.Rat).Quo(ratio(failures, requests), errorRate))
+	return result
 }
 
 func jsonResponse(w http.ResponseWriter, status int, value any) {
