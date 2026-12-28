@@ -1,0 +1,42 @@
+"use strict";
+const {test}=require("node:test"),assert=require("node:assert/strict");
+const {readFileSync}=require("node:fs"),vm=require("node:vm");
+const code=readFileSync(__dirname+"/../web/app.js","utf8");
+function harness(fetch){
+ const controls=new Map();
+ const element=()=>({value:"",children:[],listeners:{},append(e){this.children.push(e)},replaceChildren(){this.children=[]},addEventListener(n,f){this.listeners[n]=f},setAttribute(){},click(){return this.listeners.click?.()}});
+ const get=id=>{if(!controls.has(id))controls.set(id,element());return controls.get(id)};
+ const downloads=[];
+ vm.runInNewContext(code,{TextEncoder,document:{getElementById:get,createElement:element},fetch,Blob,URL:{createObjectURL(b){downloads.push(b);return "blob:test"},revokeObjectURL(){}},setTimeout:fn=>fn()});
+ return {get,downloads,submit:()=>get("analysis").listeners.submit({preventDefault(){}})};
+}
+function q(n,d="1",decimal=n){return {numerator:n,denominator:d,decimal}}
+function report(comparison){
+ return {scope:"partial_observed_only",coverage_percent:q("75"),observed_buckets:3,missing_buckets:1,zero_traffic_buckets:1,observed_requests:15000,observed_failures:25,sli_percent:q("599","6","99.833333"),target_percent:"99.9",budget_status:"overspent",allowed_failures:q("15"),remaining_failures:q("-10"),remaining_fraction:q("-2","3","-0.666667"),burn_ratio:q("5","3","1.666667"),expected_buckets:1,buckets:[{start:"2026-06-01T00:00:00Z",state:"missing",requests:null,failures:null,failure_percent:null}],...(comparison?{comparison:{target_percent:"99.5",budget_status:"remaining",allowed_failures:q("75"),remaining_failures:q("50"),remaining_fraction:q("2","3","0.666667"),burn_ratio:q("1","3","0.333333")}}:{})};
+}
+function flat(element){return (element.textContent||"")+" "+element.children.map(flat).join(" ")}
+test("optional comparison draws observed-only budget and exact raw download; edits invalidate",async()=>{
+ const requests=[],reports=[];
+ const {get,submit,downloads}=harness(async(path,options)=>{
+ requests.push(JSON.parse(options.body));const r=JSON.stringify(report(requests.at(-1).compare_target_percent!==""));reports.push(r);return {ok:true,text:async()=>r}
+ });
+ assert.equal(requests.length,0,"sample must stay local");
+ await submit();assert.equal(requests[0].compare_target_percent,"99.5");
+ assert.equal(get("results").hidden,false);assert.equal(get("what-if").hidden,false);
+ assert.match(get("scope").textContent,/full-window SLI and error budget are unknown/);
+ const cards=flat(get("scenarios"));
+ assert.match(cards,/Baseline · 99\.9%.*Overspent \(observed requests\).*What-if · 99\.5%.*Remaining \(observed requests\)/);
+ assert.match(cards,/0\.333333×/);
+ get("download").click();assert.equal(await downloads[0].text(),reports[0]);
+ get("compare-target").value="";get("compare-target").listeners.input();
+ assert.equal(get("results").hidden,true);get("download").click();assert.equal(downloads.length,1);
+ await submit();assert.equal(requests[1].compare_target_percent,"");
+ assert.equal(get("what-if").hidden,true);assert.equal(get("scenarios").children.length,0);
+});
+test("changing second target while pending discards stale results",async()=>{
+ let finish;
+ const {get,submit,downloads}=harness(()=>new Promise(resolve=>finish=resolve));
+ const pending=submit();get("compare-target").value="99.99";get("compare-target").listeners.input();
+ finish({ok:true,text:async()=>JSON.stringify(report(true))});await pending;
+ assert.equal(get("results").hidden,true);get("download").click();assert.equal(downloads.length,0);
+});

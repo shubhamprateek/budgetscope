@@ -1,6 +1,6 @@
 "use strict";
 const $=id=>document.getElementById(id);
-const fields=["start","end","interval","target","csv"].map($);
+const fields=["start","end","interval","target","compare-target","csv"].map($);
 let current, rawReport, page=0, revision=0, readVersion=0, reading=false;
 const pageSize=50;
 function clear(){
@@ -12,9 +12,9 @@ function edit(){
 fields.forEach(e=>e.addEventListener("input",edit));
 $("sample").addEventListener("click",()=>{
  fields.forEach((e,i)=>e.value=[
- "2026-06-01T00:00:00Z","2026-06-01T01:00:00Z","15","99.9",
+ "2026-06-01T00:00:00Z","2026-06-01T01:00:00Z","15","99.9","99.5",
  "bucket_start,request_count,failed_count\n2026-06-01T00:00:00Z,10000,5\n2026-06-01T00:15:00Z,5000,20\n2026-06-01T00:45:00Z,0,0\n"
- ][i]);edit();$("status").textContent="Sample loaded: includes a missing bucket and zero traffic. Analyze to see the budget.";
+ ][i]);edit();$("status").textContent="Sample loaded: includes a missing bucket, zero traffic and a second target. Analyze to compare budgets.";
 });
 $("file").addEventListener("change",async()=>{
  const file=$("file").files[0];$("file").value="";if(!file)return;
@@ -31,6 +31,27 @@ function add(parent,tag,text,className){
  const e=document.createElement(tag);e.textContent=text;if(className)e.className=className;parent.append(e);return e;
 }
 function value(q,suffix=""){return q===null?"Unknown":q.decimal+suffix}
+function budgetStatus(s){
+ return {
+ overspent:"Overspent (observed requests)",exhausted:"Exhausted (observed requests)",
+ remaining:"Remaining (observed requests)",unknown_no_traffic:"Unknown (no observed requests)"
+ }[s]||"Unknown";
+}
+function renderScenarios(x){
+ $("scenarios").replaceChildren();$("what-if").hidden=!x.comparison;
+ if(!x.comparison)return;
+ for(const [label,s] of [["Baseline",x],["What-if",x.comparison]]){
+ const card=add($("scenarios"),"article","");
+ add(card,"h4",label+" · "+s.target_percent+"%");
+ add(card,"p",budgetStatus(s.budget_status),"value");
+ for(const [name,text] of [
+ ["Allowed failures",value(s.allowed_failures)],["Remaining failures",value(s.remaining_failures)],
+ ["Remaining budget fraction",value(s.remaining_fraction)],["Burn ratio",value(s.burn_ratio,"×")]
+ ]){
+ add(card,"p",name,"muted");add(card,"p",text);
+ }
+ }
+}
 function render(){
  const x=current;$("metrics").replaceChildren();
  $("scope").textContent={
@@ -44,10 +65,10 @@ function render(){
  ["Observed requests",String(x.observed_requests)],["Observed failures",String(x.observed_failures)],
  ["Observed SLI",value(x.sli_percent,"%")],["Allowed failures",value(x.allowed_failures)],
  ["Remaining failures",value(x.remaining_failures)],["Remaining budget fraction",value(x.remaining_fraction)],
- ["Burn ratio",value(x.burn_ratio,"×")]
+ ["Burn ratio",value(x.burn_ratio,"×")],["Budget status",budgetStatus(x.budget_status)]
  ];
  for(const [label,text] of cards){const card=add($("metrics"),"article","");add(card,"p",label,"muted");add(card,"p",text,"value")}
- page=0;renderPage();$("results").hidden=false;
+ renderScenarios(x);page=0;renderPage();$("results").hidden=false;
 }
 function renderPage(){
  if(!current)return;
@@ -70,7 +91,7 @@ $("analysis").addEventListener("submit",async e=>{
  if(reading){$("status").textContent="Wait for the CSV file.";return}
  if($("submit").disabled)return;
  clear();const version=revision;
- const body=JSON.stringify({start:$("start").value,end:$("end").value,interval_minutes:Number($("interval").value),target_percent:$("target").value,csv:$("csv").value});
+ const body=JSON.stringify({start:$("start").value,end:$("end").value,interval_minutes:Number($("interval").value),target_percent:$("target").value,compare_target_percent:$("compare-target").value,csv:$("csv").value});
  if(new TextEncoder().encode(body).length>512*1024||new TextEncoder().encode($("csv").value).length>384*1024){$("status").textContent="Input exceeds the request or CSV limit.";return}
  $("submit").disabled=true;$("status").textContent="Analyzing…";
  try{

@@ -147,3 +147,114 @@ func TestHTTP(t *testing.T) {
 	}
 	_ = http.StatusOK
 }
+
+func TestWhatIfTargetUsesSameObservedRequests(t *testing.T) {
+	in := fixture()
+	baseline, err := analyze(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if baseline.Comparison != nil || baseline.BudgetStatus != "overspent" {
+		t.Fatal("unexpected baseline")
+	}
+	in.CompareTargetPercent = "99.5"
+	got, err := analyze(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Comparison == nil || got.Comparison.TargetPercent != "99.5" || got.Comparison.BudgetStatus != "remaining" || got.BudgetStatus != "overspent" || got.Scope != "partial_observed_only" {
+		t.Fatal("wrong scenario status or scope")
+	}
+	for _, tc := range []struct {
+		q    *quantity
+		n, d string
+	}{
+		{got.Comparison.AllowedFailures, "75", "1"},
+		{got.Comparison.RemainingFailures, "50", "1"},
+		{got.Comparison.RemainingFraction, "2", "3"},
+		{got.Comparison.Burn, "1", "3"},
+	} {
+		if tc.q == nil || tc.q.Numerator != tc.n || tc.q.Denominator != tc.d {
+			t.Fatalf("wrong scenario fraction %+v, expected %s/%s", tc.q, tc.n, tc.d)
+		}
+	}
+	got.Comparison = nil
+	before, _ := json.Marshal(baseline)
+	after, _ := json.Marshal(got)
+	if !bytes.Equal(before, after) {
+		t.Fatal("second target changed baseline report")
+	}
+	// Exact equality at the target limit.
+	in.CSV = header + "2026-06-01T00:00:00Z,200,1"
+	got, err = analyze(in)
+	if err != nil || got.Comparison.BudgetStatus != "exhausted" || got.Comparison.RemainingFailures.Numerator != "0" || got.Comparison.Burn.Numerator != "1" || got.Comparison.Burn.Denominator != "1" {
+		t.Fatal("exact exhausted budget not recognized")
+	}
+	// A positive amount too small to display at six decimal places is still remaining.
+	in.CSV = header + "2026-06-01T00:00:00Z,1,0"
+	in.CompareTargetPercent = "99.999999"
+	got, err = analyze(in)
+	if err != nil || got.Comparison.BudgetStatus != "remaining" || got.Comparison.RemainingFailures.Decimal != "0.000000" || got.Comparison.RemainingFailures.Denominator != "100000000" {
+		t.Fatal("rounded tiny remaining amount misclassified")
+	}
+	in.CSV = header + "2026-06-01T00:00:00Z,1,1"
+	in.CompareTargetPercent = "0.000001"
+	got, err = analyze(in)
+	if err != nil || got.Comparison.BudgetStatus != "overspent" || got.Comparison.RemainingFailures.Numerator != "-1" || got.Comparison.RemainingFailures.Denominator != "100000000" {
+		t.Fatal("tiny overspend misclassified")
+	}
+}
+
+func TestWhatIfTargetUnknownAndValidation(t *testing.T) {
+	in := fixture()
+	in.CSV = header
+	in.CompareTargetPercent = "99.95"
+	got, err := analyze(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.BudgetStatus != "unknown_no_traffic" || got.Comparison == nil || got.Comparison.BudgetStatus != "unknown_no_traffic" || got.SLIPercent != nil || got.Comparison.AllowedFailures != nil || got.Comparison.RemainingFailures != nil || got.Comparison.RemainingFraction != nil || got.Comparison.Burn != nil {
+		t.Fatal("scenario fabricated no-traffic budget")
+	}
+	for _, value := range []string{"0", "100", "101", "99.9999999", "NaN", "1e2", "-1", " "} {
+		in.CompareTargetPercent = value
+		if _, err := analyze(in); err == nil || !strings.Contains(err.Error(), "comparison target") {
+			t.Fatalf("accepted bad scenario target %q", value)
+		}
+	}
+	in.CompareTargetPercent = ""
+	got, err = analyze(in)
+	if err != nil || got.Comparison != nil {
+		t.Fatal("empty target is not optional")
+	}
+}
+
+func TestWhatIfHTTP(t *testing.T) {
+	for _, target := range []string{"", "99.5", "100"} {
+		in := fixture()
+		in.CompareTargetPercent = target
+		body, _ := json.Marshal(in)
+		w := httptest.NewRecorder()
+		routes().ServeHTTP(w, httptest.NewRequest("POST", "/api/analyze", bytes.NewReader(body)))
+		if target == "100" {
+			if w.Code != 400 {
+				t.Fatal("invalid scenario accepted by HTTP")
+			}
+			continue
+		}
+		if w.Code != 200 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		var decoded map[string]json.RawMessage
+		if err := json.Unmarshal(w.Body.Bytes(), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		_, hasComparison := decoded["comparison"]
+		if hasComparison != (target != "") {
+			t.Fatal("wrong optional comparison shape")
+		}
+		if string(decoded["budget_status"]) != "\"overspent\"" {
+			t.Fatal("missing exact status")
+		}
+	}
+}

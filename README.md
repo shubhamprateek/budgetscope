@@ -11,6 +11,7 @@ go run .
 # http://127.0.0.1:8080
 go test -race ./...
 go vet ./...
+node --test test/*.test.cjs # optional, Node.js built-in test runner
 docker build -t budgetscope .
 docker run --rm -p 127.0.0.1:8080:8080 budgetscope
 ```
@@ -47,3 +48,21 @@ The sample has 75% bucket coverage, 15,000 observed requests and 25 failed. Its 
 POST /api/analyze accepts JSON with start, end, interval_minutes, target_percent, and csv. It returns a report and the full expected bucket timeline including explicit missing states. Files are read in the browser, sent only on Analyze, and never persisted or included in server logs. The report download is local. All responses are no-store.
 
 Design references: [Google SRE error budget policy](https://sre.google/workbook/error-budget-policy/) and [alerting on SLOs](https://sre.google/workbook/alerting-on-slos/). This is an educational single-window request-based model, not a replacement for production monitoring or multi-window alerting.
+
+## What-if target comparison
+
+Enter an optional second target in the form to compare error-budget allowance,
+remaining failures and fraction, and burn against the same observed requests.
+The sample compares 99.9% with 99.5%. With 15,000 observed requests and 25
+failures the latter allows 75 failures, leaves 50 and has burn 1/3 instead of
+5/3. The SLI does not change. Both scenarios apply only to observed requests
+when buckets are missing and remain unknown when there is no traffic.
+
+POST /api/analyze optionally accepts the same validated decimal percentage as
+`compare_target_percent` (omit or set empty to use only the baseline). If set,
+the JSON report contains a `comparison` object with target and exact budget
+metrics. The original report fields are unchanged. Baseline and comparison
+also include `budget_status`: remaining, exhausted, overspent or
+unknown_no_traffic, computed from the exact remaining allowance even if the
+rounded decimal display is zero. This is not a forecast, alert or claim about
+an unobserved full window.
