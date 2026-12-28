@@ -1,0 +1,90 @@
+"use strict";
+const $=id=>document.getElementById(id);
+const fields=["start","end","interval","target","csv"].map($);
+let current, rawReport, page=0, revision=0, readVersion=0, reading=false;
+const pageSize=50;
+function clear(){
+ revision++; current=undefined;rawReport=undefined;$("results").hidden=true;
+}
+function edit(){
+ readVersion++;reading=false;clear();$("status").textContent="Inputs changed. Analyze again.";
+}
+fields.forEach(e=>e.addEventListener("input",edit));
+$("sample").addEventListener("click",()=>{
+ fields.forEach((e,i)=>e.value=[
+ "2026-06-01T00:00:00Z","2026-06-01T01:00:00Z","15","99.9",
+ "bucket_start,request_count,failed_count\n2026-06-01T00:00:00Z,10000,5\n2026-06-01T00:15:00Z,5000,20\n2026-06-01T00:45:00Z,0,0\n"
+ ][i]);edit();$("status").textContent="Sample loaded: includes a missing bucket and zero traffic. Analyze to see the budget.";
+});
+$("file").addEventListener("change",async()=>{
+ const file=$("file").files[0];$("file").value="";if(!file)return;
+ const sequence=++readVersion;reading=true;
+ if(file.size>384*1024){reading=false;$("status").textContent="CSV exceeds 384 KiB.";return}
+ try{
+ const value=(await file.text()).replace(/^\uFEFF/,"");
+ if(sequence!==readVersion)return;
+ $("csv").value=value;clear();$("status").textContent="CSV loaded locally. Analyze to send it.";
+ }catch{if(sequence===readVersion)$("status").textContent="Could not read CSV."}
+ finally{if(sequence===readVersion)reading=false}
+});
+function add(parent,tag,text,className){
+ const e=document.createElement(tag);e.textContent=text;if(className)e.className=className;parent.append(e);return e;
+}
+function value(q,suffix=""){return q===null?"Unknown":q.decimal+suffix}
+function render(){
+ const x=current;$("metrics").replaceChildren();
+ $("scope").textContent={
+ complete_observed_window:"Full bucket coverage. SLI and budget describe requests in this supplied window, not actual uptime.",
+ partial_observed_only:"Partial bucket coverage. SLI and budget describe observed requests only; the full-window SLI and error budget are unknown.",
+ unknown_no_traffic:"No observed requests. The SLI, error budget and burn ratio are unknown."
+ }[x.scope];
+ const cards=[
+ ["Coverage",value(x.coverage_percent,"%")],
+ ["Buckets",x.observed_buckets+" observed · "+x.missing_buckets+" missing · "+x.zero_traffic_buckets+" zero traffic"],
+ ["Observed requests",String(x.observed_requests)],["Observed failures",String(x.observed_failures)],
+ ["Observed SLI",value(x.sli_percent,"%")],["Allowed failures",value(x.allowed_failures)],
+ ["Remaining failures",value(x.remaining_failures)],["Remaining budget fraction",value(x.remaining_fraction)],
+ ["Burn ratio",value(x.burn_ratio,"×")]
+ ];
+ for(const [label,text] of cards){const card=add($("metrics"),"article","");add(card,"p",label,"muted");add(card,"p",text,"value")}
+ page=0;renderPage();$("results").hidden=false;
+}
+function renderPage(){
+ if(!current)return;
+ const all=current.buckets,begin=page*pageSize,end=Math.min(begin+pageSize,all.length);
+ $("pageinfo").textContent=(begin+1)+"–"+end+" of "+all.length+" buckets";
+ $("prev").disabled=page===0;$("next").disabled=end===all.length;
+ $("rows").replaceChildren();
+ for(const b of all.slice(begin,end)){
+ const tr=add($("rows"),"tr","");
+ add(tr,"td",b.start);add(tr,"td",{"observed":"Observed","missing":"Missing","zero_traffic":"Zero traffic"}[b.state]);
+ add(tr,"td",b.requests===null?"—":String(b.requests));add(tr,"td",b.failures===null?"—":String(b.failures));
+ const cell=add(tr,"td",value(b.failure_percent,"%"));
+ if(b.failure_percent!==null){const m=add(cell,"meter","");m.max=100;m.value=Number(b.failure_percent.decimal);m.setAttribute("aria-label","Failure percentage")}
+ }
+}
+$("prev").addEventListener("click",()=>{if(page>0){page--;renderPage()}});
+$("next").addEventListener("click",()=>{if(current&&(page+1)*pageSize<current.buckets.length){page++;renderPage()}});
+$("analysis").addEventListener("submit",async e=>{
+ e.preventDefault();
+ if(reading){$("status").textContent="Wait for the CSV file.";return}
+ if($("submit").disabled)return;
+ clear();const version=revision;
+ const body=JSON.stringify({start:$("start").value,end:$("end").value,interval_minutes:Number($("interval").value),target_percent:$("target").value,csv:$("csv").value});
+ if(new TextEncoder().encode(body).length>512*1024||new TextEncoder().encode($("csv").value).length>384*1024){$("status").textContent="Input exceeds the request or CSV limit.";return}
+ $("submit").disabled=true;$("status").textContent="Analyzing…";
+ try{
+ const res=await fetch("/api/analyze",{method:"POST",headers:{"Content-Type":"application/json"},body});
+ const text=await res.text();if(version!==revision)return;
+ const out=JSON.parse(text);
+ if(!res.ok)throw Error(out.error||"Analysis failed");
+ if(!Array.isArray(out.buckets)||out.buckets.length!==out.expected_buckets||out.buckets.length>2000)throw Error("Unexpected analysis result");
+ current=out;rawReport=text;render();$("status").textContent="Analysis ready.";
+ }catch(err){if(version===revision){current=undefined;rawReport=undefined;$("results").hidden=true;$("status").textContent=err.message||"Analysis failed"}}
+ finally{$("submit").disabled=false}
+});
+$("download").addEventListener("click",()=>{
+ if(!rawReport)return;
+ const url=URL.createObjectURL(new Blob([rawReport],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="budgetscope-report.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),500);
+});
+$("sample").click();

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BudgetScope — SLO workbench</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script>
+<main>
+<header><small>RELIABILITY LAB</small><h1>BudgetScope</h1><p>Measure a request-based SLO using synthetic interval totals. See the error budget, burn ratio and gaps without pretending missing traffic was healthy.</p></header>
+<section><h2>Analyze a window</h2>
+<form id="analysis">
+<div class="grid">
+<label>Window start (UTC)<input id="start" required value="2026-06-01T00:00:00Z"></label>
+<label>Window end, exclusive (UTC)<input id="end" required value="2026-06-01T01:00:00Z"></label>
+<label>Interval (minutes)<input id="interval" type="number" min="1" max="1440" value="15" required></label>
+<label>SLO target (%)<input id="target" inputmode="decimal" value="99.9" required></label>
+</div>
+<label for="csv">Synthetic CSV: bucket_start,request_count,failed_count</label>
+<textarea id="csv" rows="7" spellcheck="false"></textarea>
+<label for="file">Or load synthetic CSV from your device</label><input id="file" type="file" accept=".csv,text/csv">
+<div class="actions"><button type="submit" id="submit">Analyze window</button><button type="button" id="sample" class="secondary">Load sample</button></div>
+<p class="muted">Up to 2,000 buckets, 31 days and 384 KiB CSV. UTC timestamps must be on minute boundaries. The file stays local until you analyze. No real customer data, credentials or production logs.</p>
+</form>
+<p id="status" role="status" aria-live="polite"></p>
+</section>
+<section id="results" hidden aria-labelledby="summary"><h2 id="summary">Window summary</h2><p id="scope" role="status" class="scope"></p>
+<div class="cards" id="metrics"></div>
+<p class="muted">Budget metrics use only requests in observed buckets, never estimated missing traffic. A negative remaining budget means overspend. Burn 1× means the observed error rate equals the SLO allowance. Values are rounded to six decimal places here; downloaded fractions are exact.</p>
+<div class="actions"><button id="download" type="button" class="secondary">Download exact JSON report</button></div>
+<h3>Bucket timeline</h3><p class="muted">Bars show failed-request percentage, not uptime. Missing and zero-traffic buckets have no rate.</p>
+<div id="pageinfo" role="status"></div>
+<div class="actions"><button id="prev" type="button" class="secondary">Previous buckets</button><button id="next" type="button" class="secondary">Next buckets</button></div>
+<div class="tablewrap"><table><thead><tr><th scope="col">UTC bucket</th><th scope="col">State</th><th scope="col">Requests</th><th scope="col">Failures</th><th scope="col">Failure rate</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<footer>Stateless learning workbench · No storage, integrations or uptime guarantee.</footer>
+</main>
+</html>

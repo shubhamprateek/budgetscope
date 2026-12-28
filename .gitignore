@@ -1,0 +1,4 @@
+/budgetscope
+*.out
+.env
+.env.*
