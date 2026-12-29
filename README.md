@@ -66,3 +66,18 @@ also include `budget_status`: remaining, exhausted, overspent or
 unknown_no_traffic, computed from the exact remaining allowance even if the
 rounded decimal display is zero. This is not a forecast, alert or claim about
 an unobserved full window.
+
+## Recent burn versus previous window
+
+Set the optional compare-window length (e.g. 30 minutes) to inspect the two
+immediately adjacent, nonoverlapping windows ending at the selected end.
+The length must be a positive multiple of the bucket interval; both complete
+time ranges must fit in the selected range. POST /api/analyze accepts
+`lookback_minutes` as an optional integer and returns `window_comparison`
+with coverage, observed request totals, exact burn and bounds for each range.
+The comparison always uses the baseline target, not the what-if target.
+
+Burn is request-weighted, not an average of bucket rates. A trend is
+lower/higher/unchanged only if both windows have full bucket coverage and
+nonzero observed traffic; otherwise direction is unknown even if partial
+observed burn can be shown. It is not an alert, prediction, or uptime guarantee.
