@@ -40,3 +40,18 @@ test("changing second target while pending discards stale results",async()=>{
  finish({ok:true,text:async()=>JSON.stringify(report(true))});await pending;
  assert.equal(get("results").hidden,true);get("download").click();assert.equal(downloads.length,0);
 });
+
+test("adjacent windows communicate incomplete coverage; clearing minutes opts out",async()=>{
+ const requests=[];
+ const {get,submit}=harness(async(path,options)=>{
+ const input=JSON.parse(options.body);requests.push(input);const r=report(false);
+ if(input.lookback_minutes){const earlier={start:"00:00",end:"00:30",coverage_percent:q("100"),missing_buckets:0,zero_traffic_buckets:0,observed_requests:15000,observed_failures:25,scope:"complete_observed_window",burn_ratio:q("5","3","1.666667")};
+ r.window_comparison={target_percent:"99.9",lookback_minutes:30,direction:"unknown",previous:earlier,recent:{...earlier,start:"00:30",end:"01:00",coverage_percent:q("50"),missing_buckets:1,zero_traffic_buckets:1,observed_requests:0,observed_failures:0,scope:"unknown_no_traffic",burn_ratio:null}}}
+ return {ok:true,text:async()=>JSON.stringify(r)}
+ });
+ await submit();assert.equal(requests[0].lookback_minutes,30);assert.equal(get("window-comparison").hidden,false);
+ assert.match(get("window-direction").textContent,/Trend unknown/);
+ assert.match(flat(get("window-cards")),/Previous.*1\.666667×.*Recent.*Observed burn: Unknown.*No observed requests/);
+ get("lookback").value="";get("lookback").listeners.input();assert.equal(get("results").hidden,true);
+ await submit();assert.equal("lookback_minutes" in requests[1],false);assert.equal(get("window-comparison").hidden,true);
+});

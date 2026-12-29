@@ -1,6 +1,6 @@
 "use strict";
 const $=id=>document.getElementById(id);
-const fields=["start","end","interval","target","compare-target","csv"].map($);
+const fields=["start","end","interval","target","compare-target","lookback","csv"].map($);
 let current, rawReport, page=0, revision=0, readVersion=0, reading=false;
 const pageSize=50;
 function clear(){
@@ -12,9 +12,9 @@ function edit(){
 fields.forEach(e=>e.addEventListener("input",edit));
 $("sample").addEventListener("click",()=>{
  fields.forEach((e,i)=>e.value=[
- "2026-06-01T00:00:00Z","2026-06-01T01:00:00Z","15","99.9","99.5",
+ "2026-06-01T00:00:00Z","2026-06-01T01:00:00Z","15","99.9","99.5","30",
  "bucket_start,request_count,failed_count\n2026-06-01T00:00:00Z,10000,5\n2026-06-01T00:15:00Z,5000,20\n2026-06-01T00:45:00Z,0,0\n"
- ][i]);edit();$("status").textContent="Sample loaded: includes a missing bucket, zero traffic and a second target. Analyze to compare budgets.";
+ ][i]);edit();$("status").textContent="Sample loaded: includes a missing bucket, zero traffic, two adjacent windows and a second target. Analyze to compare budgets.";
 });
 $("file").addEventListener("change",async()=>{
  const file=$("file").files[0];$("file").value="";if(!file)return;
@@ -52,6 +52,25 @@ function renderScenarios(x){
  }
  }
 }
+function renderWindows(x){
+ const comparison=x.window_comparison, cards=$("window-cards");
+ cards.replaceChildren();$("window-comparison").hidden=!comparison;
+ if(!comparison)return;
+ $("window-direction").textContent={
+ lower:"Recent observed burn is lower.",higher:"Recent observed burn is higher.",unchanged:"Both observed burn rates are equal.",
+ unknown:"Trend unknown: both windows require full bucket coverage and observed requests."
+ }[comparison.direction];
+ for(const [label,w] of [["Previous",comparison.previous],["Recent",comparison.recent]]){
+ const card=add(cards,"article","");
+ add(card,"h4",label+" · "+comparison.target_percent+"% target");
+ add(card,"p",w.start+" to "+w.end,"muted");
+ add(card,"p","Coverage: "+value(w.coverage_percent,"%")+" · "+w.missing_buckets+" missing · "+w.zero_traffic_buckets+" zero traffic");
+ add(card,"p",w.observed_requests+" requests · "+w.observed_failures+" failures");
+ add(card,"p","Observed burn: "+value(w.burn_ratio,"×"),"value");
+ if(w.scope==="partial_observed_only")add(card,"p","Observed requests only; full window unknown.","muted");
+ if(w.scope==="unknown_no_traffic")add(card,"p","No observed requests; burn unknown.","muted");
+ }
+}
 function render(){
  const x=current;$("metrics").replaceChildren();
  $("scope").textContent={
@@ -68,7 +87,7 @@ function render(){
  ["Burn ratio",value(x.burn_ratio,"×")],["Budget status",budgetStatus(x.budget_status)]
  ];
  for(const [label,text] of cards){const card=add($("metrics"),"article","");add(card,"p",label,"muted");add(card,"p",text,"value")}
- renderScenarios(x);page=0;renderPage();$("results").hidden=false;
+ renderScenarios(x);renderWindows(x);page=0;renderPage();$("results").hidden=false;
 }
 function renderPage(){
  if(!current)return;
@@ -91,7 +110,9 @@ $("analysis").addEventListener("submit",async e=>{
  if(reading){$("status").textContent="Wait for the CSV file.";return}
  if($("submit").disabled)return;
  clear();const version=revision;
- const body=JSON.stringify({start:$("start").value,end:$("end").value,interval_minutes:Number($("interval").value),target_percent:$("target").value,compare_target_percent:$("compare-target").value,csv:$("csv").value});
+ const input={start:$("start").value,end:$("end").value,interval_minutes:Number($("interval").value),target_percent:$("target").value,compare_target_percent:$("compare-target").value,csv:$("csv").value};
+ if($("lookback").value!=="")input.lookback_minutes=Number($("lookback").value);
+ const body=JSON.stringify(input);
  if(new TextEncoder().encode(body).length>512*1024||new TextEncoder().encode($("csv").value).length>384*1024){$("status").textContent="Input exceeds the request or CSV limit.";return}
  $("submit").disabled=true;$("status").textContent="Analyzing…";
  try{

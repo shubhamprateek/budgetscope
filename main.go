@@ -37,6 +37,7 @@ type request struct {
 	IntervalMinutes      int    `json:"interval_minutes"`
 	TargetPercent        string `json:"target_percent"`
 	CompareTargetPercent string `json:"compare_target_percent,omitempty"`
+	LookbackMinutes      *int   `json:"lookback_minutes,omitempty"`
 	CSV                  string `json:"csv"`
 }
 
@@ -74,26 +75,27 @@ type scenario struct {
 }
 
 type report struct {
-	Start             string    `json:"start"`
-	End               string    `json:"end"`
-	IntervalMinutes   int       `json:"interval_minutes"`
-	TargetPercent     string    `json:"target_percent"`
-	Expected          int       `json:"expected_buckets"`
-	Observed          int       `json:"observed_buckets"`
-	Missing           int       `json:"missing_buckets"`
-	ZeroTraffic       int       `json:"zero_traffic_buckets"`
-	Requests          int64     `json:"observed_requests"`
-	Failures          int64     `json:"observed_failures"`
-	Scope             string    `json:"scope"`
-	BudgetStatus      string    `json:"budget_status"`
-	Comparison        *scenario `json:"comparison,omitempty"`
-	CoveragePercent   *quantity `json:"coverage_percent"`
-	SLIPercent        *quantity `json:"sli_percent"`
-	AllowedFailures   *quantity `json:"allowed_failures"`
-	RemainingFailures *quantity `json:"remaining_failures"`
-	RemainingFraction *quantity `json:"remaining_fraction"`
-	Burn              *quantity `json:"burn_ratio"`
-	Buckets           []bucket  `json:"buckets"`
+	Start             string            `json:"start"`
+	End               string            `json:"end"`
+	IntervalMinutes   int               `json:"interval_minutes"`
+	TargetPercent     string            `json:"target_percent"`
+	Expected          int               `json:"expected_buckets"`
+	Observed          int               `json:"observed_buckets"`
+	Missing           int               `json:"missing_buckets"`
+	ZeroTraffic       int               `json:"zero_traffic_buckets"`
+	Requests          int64             `json:"observed_requests"`
+	Failures          int64             `json:"observed_failures"`
+	Scope             string            `json:"scope"`
+	BudgetStatus      string            `json:"budget_status"`
+	Comparison        *scenario         `json:"comparison,omitempty"`
+	WindowComparison  *windowComparison `json:"window_comparison,omitempty"`
+	CoveragePercent   *quantity         `json:"coverage_percent"`
+	SLIPercent        *quantity         `json:"sli_percent"`
+	AllowedFailures   *quantity         `json:"allowed_failures"`
+	RemainingFailures *quantity         `json:"remaining_failures"`
+	RemainingFraction *quantity         `json:"remaining_fraction"`
+	Burn              *quantity         `json:"burn_ratio"`
+	Buckets           []bucket          `json:"buckets"`
 }
 
 func parseTime(value string) (time.Time, error) {
@@ -136,6 +138,9 @@ func analyze(in request) (report, error) {
 	n := int(duration / step)
 	if n > maxBuckets {
 		return out, fmt.Errorf("window allows at most %d buckets", maxBuckets)
+	}
+	if in.LookbackMinutes != nil && (*in.LookbackMinutes <= 0 || *in.LookbackMinutes%in.IntervalMinutes != 0 || *in.LookbackMinutes/in.IntervalMinutes > n/2) {
+		return out, errors.New("lookback must be a positive multiple of the interval, with room for two adjacent windows")
 	}
 	target, err := parseTarget(in.TargetPercent)
 	if err != nil {
@@ -231,6 +236,9 @@ func analyze(in request) (report, error) {
 	}
 	if out.Requests > 0 {
 		out.SLIPercent = exact(percent(ratio(out.Requests-out.Failures, out.Requests)))
+	}
+	if in.LookbackMinutes != nil {
+		out.WindowComparison = compareWindows(out.Buckets, end, step, *in.LookbackMinutes/in.IntervalMinutes, in.TargetPercent, target)
 	}
 	return out, nil
 }
