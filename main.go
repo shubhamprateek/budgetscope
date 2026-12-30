@@ -7,10 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"math/big"
 	"net/http"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -284,10 +282,35 @@ func jsonResponse(w http.ResponseWriter, status int, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
-func api(w http.ResponseWriter, r *http.Request) {
+// rejectUnread prevents net/http's HTTP/1.x automatic body drain from
+// delaying an error response for an upload we intentionally reject.
+func rejectUnread(w http.ResponseWriter, r *http.Request, status int, message string) {
+	if r.ProtoMajor == 1 {
+		r.Close = true
+		w.Header().Set("Connection", "close")
+		// The server may still close/drain its original body after this
+		// handler returns. Expire only the read side of this connection so
+		// an uncooperative peer cannot hold up shutdown waiting for bytes.
+		// Test or wrapped writers may not expose deadline control.
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+	}
+	jsonResponse(w, status, map[string]string{"error": message})
+}
+
+func api(gate *analysisAdmission, w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
-		jsonResponse(w, 405, map[string]string{"error": "use POST"})
+		rejectUnread(w, r, http.StatusMethodNotAllowed, "use POST")
+		return
+	}
+	// Reserve capacity before reading the body, including slow uploads.
+	if !gate.tryAcquire() {
+		w.Header().Set("Retry-After", "1")
+		rejectUnread(w, r, http.StatusServiceUnavailable, "analysis capacity unavailable; try again")
+		return
+	}
+	defer gate.release()
+	if r.Context().Err() != nil {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
@@ -297,22 +320,28 @@ func api(w http.ResponseWriter, r *http.Request) {
 	if err := dec.Decode(&in); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			jsonResponse(w, 413, map[string]string{"error": "request exceeds 512 KiB"})
+			rejectUnread(w, r, http.StatusRequestEntityTooLarge, "request exceeds 512 KiB")
 		} else {
-			jsonResponse(w, 400, map[string]string{"error": "invalid analysis request"})
+			rejectUnread(w, r, http.StatusBadRequest, "invalid analysis request")
 		}
 		return
 	}
 	if err := dec.Decode(new(any)); err != io.EOF {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			jsonResponse(w, 413, map[string]string{"error": "request exceeds 512 KiB"})
+			rejectUnread(w, r, http.StatusRequestEntityTooLarge, "request exceeds 512 KiB")
 		} else {
-			jsonResponse(w, 400, map[string]string{"error": "send one JSON object"})
+			rejectUnread(w, r, http.StatusBadRequest, "send one JSON object")
 		}
 		return
 	}
+	if r.Context().Err() != nil {
+		return
+	}
 	result, err := analyze(in)
+	if r.Context().Err() != nil {
+		return
+	}
 	if err != nil {
 		jsonResponse(w, 400, map[string]string{"error": err.Error()})
 		return
@@ -321,14 +350,32 @@ func api(w http.ResponseWriter, r *http.Request) {
 }
 
 func routes() http.Handler {
+	return routesWithAdmission(newAnalysisAdmission(maxAnalyses))
+}
+
+func routesWithAdmission(gate *analysisAdmission) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/analyze", api)
+	mux.HandleFunc("/api/analyze", func(w http.ResponseWriter, r *http.Request) {
+		api(gate, w, r)
+	})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.WriteHeader(405)
 			return
 		}
 		io.WriteString(w, "ok\n")
+	})
+	mux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", "GET")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if !gate.ready() {
+			http.Error(w, "draining", http.StatusServiceUnavailable)
+			return
+		}
+		io.WriteString(w, "ready\n")
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -360,14 +407,4 @@ func routes() http.Handler {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		mux.ServeHTTP(w, r)
 	})
-}
-
-func main() {
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
-	}
-	server := http.Server{Addr: ":" + port, Handler: routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
-	log.Printf("BudgetScope listening on port %s", port)
-	log.Fatal(server.ListenAndServe())
 }
