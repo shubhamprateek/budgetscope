@@ -16,7 +16,7 @@ docker build -t budgetscope .
 docker run --rm -p 127.0.0.1:8080:8080 budgetscope
 ```
 
-The host can set PORT. GET /healthz returns ok. The stateless service can run on a free web host with idle spin-down; no disk is needed. Use HTTPS remotely and an ingress/body rate limit for publicly reachable deployments. No automatic deployment is configured.
+The host can set PORT. GET /healthz returns ok. GET /readyz returns ready until shutdown begins; a draining process is not ready. The stateless service can run on a free web host with idle spin-down; no disk is needed. Use HTTPS remotely and an ingress/body rate limit for publicly reachable deployments. No automatic deployment is configured.
 
 ## Analyze
 
@@ -81,3 +81,23 @@ Burn is request-weighted, not an average of bucket rates. A trend is
 lower/higher/unchanged only if both windows have full bucket coverage and
 nonzero observed traffic; otherwise direction is unknown even if partial
 observed burn can be shown. It is not an alert, prediction, or uptime guarantee.
+
+## Receiver lifecycle and overload
+
+Each process admits at most four concurrent analysis requests, including
+requests still uploading a body. An excess request receives HTTP 503 with
+`Retry-After: 1` before application-level body parsing; HTTP/1.x overload
+and malformed or oversized upload responses close the connection rather than
+draining a stalled body (the connection read deadline expires on rejection). Static
+assets, liveness and readiness do not compete for analysis slots. Slots are
+released on all terminal handler paths; clients can retry with bounded backoff.
+Readiness does not mean spare capacity.
+
+On SIGTERM or SIGINT, readiness becomes unavailable and new analyses are
+rejected. The HTTP server stops accepting new connections and gives already
+admitted requests up to 20 seconds to finish; an expired shutdown deadline
+closes remaining connections and returns a process error. Cancellation is
+checked before and after analysis; an already running bounded calculation is
+not interrupted mid-operation. Limits are per process and do not replace
+ingress-level connection or request-rate limits. No storage or cross-replica
+coordination is needed for stateless analysis.
