@@ -31,6 +31,11 @@
 <h3 id="what-if-title">What-if comparison</h3><p class="muted">Only the target changes. Both scenarios share the SLI and bucket coverage above. Budget status is classified exactly before the displayed values are rounded.</p>
 <div class="cards" id="scenarios"></div></div>
 <div id="window-comparison" hidden aria-labelledby="window-comparison-title"><h3 id="window-comparison-title">Recent burn versus previous window</h3><p id="window-direction" role="status"></p><div class="cards" id="window-cards"></div></div>
+<div id="failure-contributors" hidden aria-labelledby="contributors-title">
+<h3 id="contributors-title">Top observed failure intervals</h3>
+<p class="muted">Ranked by failed request count, then earliest UTC time. Shares refer only to observed failures; burn uses the baseline target. These intervals show where failures occurred, not why.</p>
+<p id="contributors-summary"></p><div id="contributor-cards" class="cards"></div>
+</div>
 <div class="actions"><button id="download" type="button" class="secondary">Download exact JSON report</button></div>
 <h3>Bucket timeline</h3><p class="muted">Bars show failed-request percentage, not uptime. Missing and zero-traffic buckets have no rate.</p>
 <div id="pageinfo" role="status"></div>
