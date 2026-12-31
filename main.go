@@ -73,27 +73,28 @@ type scenario struct {
 }
 
 type report struct {
-	Start             string            `json:"start"`
-	End               string            `json:"end"`
-	IntervalMinutes   int               `json:"interval_minutes"`
-	TargetPercent     string            `json:"target_percent"`
-	Expected          int               `json:"expected_buckets"`
-	Observed          int               `json:"observed_buckets"`
-	Missing           int               `json:"missing_buckets"`
-	ZeroTraffic       int               `json:"zero_traffic_buckets"`
-	Requests          int64             `json:"observed_requests"`
-	Failures          int64             `json:"observed_failures"`
-	Scope             string            `json:"scope"`
-	BudgetStatus      string            `json:"budget_status"`
-	Comparison        *scenario         `json:"comparison,omitempty"`
-	WindowComparison  *windowComparison `json:"window_comparison,omitempty"`
-	CoveragePercent   *quantity         `json:"coverage_percent"`
-	SLIPercent        *quantity         `json:"sli_percent"`
-	AllowedFailures   *quantity         `json:"allowed_failures"`
-	RemainingFailures *quantity         `json:"remaining_failures"`
-	RemainingFraction *quantity         `json:"remaining_fraction"`
-	Burn              *quantity         `json:"burn_ratio"`
-	Buckets           []bucket          `json:"buckets"`
+	Start               string              `json:"start"`
+	End                 string              `json:"end"`
+	IntervalMinutes     int                 `json:"interval_minutes"`
+	TargetPercent       string              `json:"target_percent"`
+	Expected            int                 `json:"expected_buckets"`
+	Observed            int                 `json:"observed_buckets"`
+	Missing             int                 `json:"missing_buckets"`
+	ZeroTraffic         int                 `json:"zero_traffic_buckets"`
+	Requests            int64               `json:"observed_requests"`
+	Failures            int64               `json:"observed_failures"`
+	Scope               string              `json:"scope"`
+	BudgetStatus        string              `json:"budget_status"`
+	Comparison          *scenario           `json:"comparison,omitempty"`
+	WindowComparison    *windowComparison   `json:"window_comparison,omitempty"`
+	CoveragePercent     *quantity           `json:"coverage_percent"`
+	SLIPercent          *quantity           `json:"sli_percent"`
+	AllowedFailures     *quantity           `json:"allowed_failures"`
+	RemainingFailures   *quantity           `json:"remaining_failures"`
+	RemainingFraction   *quantity           `json:"remaining_fraction"`
+	Burn                *quantity           `json:"burn_ratio"`
+	Buckets             []bucket            `json:"buckets"`
+	FailureContributors failureContributors `json:"failure_contributors"`
 }
 
 func parseTime(value string) (time.Time, error) {
@@ -222,6 +223,7 @@ func analyze(in request) (report, error) {
 	default:
 		out.Scope = "complete_observed_window"
 	}
+	out.FailureContributors = summarizeContributors(out.Buckets, out.Requests, out.Failures, target)
 	baseline := calculateBudget(out.Requests, out.Failures, in.TargetPercent, target)
 	out.BudgetStatus = baseline.BudgetStatus
 	out.AllowedFailures = baseline.AllowedFailures

@@ -71,6 +71,33 @@ function renderWindows(x){
  if(w.scope==="unknown_no_traffic")add(card,"p","No observed requests; burn unknown.","muted");
  }
 }
+function renderContributors(x){
+ const c=x.failure_contributors, cards=$("contributor-cards");
+ cards.replaceChildren();$("failure-contributors").hidden=!c;
+ if(!c)return;
+ const partial=x.missing_buckets>0?" Missing intervals remain unknown.":"";
+ if(c.status==="no_observed_traffic"){
+ $("contributors-summary").textContent="No observed requests; failure attribution is unknown."+partial;return;
+ }
+ if(c.status==="no_observed_failures"){
+ $("contributors-summary").textContent="No failed requests in the supplied traffic."+partial;return;
+ }
+ $("contributors-summary").textContent="Top "+c.top.length+" of "+c.failed_buckets+" failure intervals account for "+c.represented_failures+" of "+x.observed_failures+" observed failures ("+value(c.represented_share_percent,"%")+"). "+c.other_failures+" observed failures are outside this list."+partial;
+ for(const row of c.top){
+ const card=add(cards,"article","");
+ add(card,"h4",row.start);
+ add(card,"p",row.failures+" of "+row.requests+" requests failed","value");
+ add(card,"p",value(row.observed_failure_share_percent,"%")+" of observed failures");
+ add(card,"p","Failure rate: "+value(row.failure_percent,"%"));
+ add(card,"p","Baseline burn: "+value(row.burn_ratio,"×"));
+ const jump=add(card,"button","Show in timeline","secondary");
+ jump.type="button";jump.setAttribute("aria-label","Show "+row.start+" in the timeline");
+ jump.addEventListener("click",()=>{
+ if(current!==x||!Number.isInteger(row.bucket_index)||row.bucket_index<0||row.bucket_index>=x.buckets.length||x.buckets[row.bucket_index].start!==row.start)return;
+ page=Math.floor(row.bucket_index/pageSize);renderPage(row.bucket_index);
+ });
+ }
+}
 function render(){
  const x=current;$("metrics").replaceChildren();
  $("scope").textContent={
@@ -87,20 +114,21 @@ function render(){
  ["Burn ratio",value(x.burn_ratio,"×")],["Budget status",budgetStatus(x.budget_status)]
  ];
  for(const [label,text] of cards){const card=add($("metrics"),"article","");add(card,"p",label,"muted");add(card,"p",text,"value")}
- renderScenarios(x);renderWindows(x);page=0;renderPage();$("results").hidden=false;
+ renderScenarios(x);renderWindows(x);renderContributors(x);page=0;renderPage();$("results").hidden=false;
 }
-function renderPage(){
+function renderPage(focusIndex=-1){
  if(!current)return;
  const all=current.buckets,begin=page*pageSize,end=Math.min(begin+pageSize,all.length);
  $("pageinfo").textContent=(begin+1)+"–"+end+" of "+all.length+" buckets";
  $("prev").disabled=page===0;$("next").disabled=end===all.length;
  $("rows").replaceChildren();
- for(const b of all.slice(begin,end)){
+ for(const [offset,b] of all.slice(begin,end).entries()){
  const tr=add($("rows"),"tr","");
  add(tr,"td",b.start);add(tr,"td",{"observed":"Observed","missing":"Missing","zero_traffic":"Zero traffic"}[b.state]);
  add(tr,"td",b.requests===null?"—":String(b.requests));add(tr,"td",b.failures===null?"—":String(b.failures));
  const cell=add(tr,"td",value(b.failure_percent,"%"));
  if(b.failure_percent!==null){const m=add(cell,"meter","");m.max=100;m.value=Number(b.failure_percent.decimal);m.setAttribute("aria-label","Failure percentage")}
+ if(begin+offset===focusIndex){tr.tabIndex=-1;tr.focus()}
  }
 }
 $("prev").addEventListener("click",()=>{if(page>0){page--;renderPage()}});

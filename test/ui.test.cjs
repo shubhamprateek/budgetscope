@@ -4,7 +4,7 @@ const {readFileSync}=require("node:fs"),vm=require("node:vm");
 const code=readFileSync(__dirname+"/../web/app.js","utf8");
 function harness(fetch){
  const controls=new Map();
- const element=()=>({value:"",children:[],listeners:{},append(e){this.children.push(e)},replaceChildren(){this.children=[]},addEventListener(n,f){this.listeners[n]=f},setAttribute(){},click(){return this.listeners.click?.()}});
+ const element=()=>({value:"",children:[],listeners:{},append(e){this.children.push(e)},replaceChildren(){this.children=[]},addEventListener(n,f){this.listeners[n]=f},setAttribute(){},focus(){this.focused=true},click(){return this.listeners.click?.()}});
  const get=id=>{if(!controls.has(id))controls.set(id,element());return controls.get(id)};
  const downloads=[];
  vm.runInNewContext(code,{TextEncoder,document:{getElementById:get,createElement:element},fetch,Blob,URL:{createObjectURL(b){downloads.push(b);return "blob:test"},revokeObjectURL(){}},setTimeout:fn=>fn()});
@@ -54,4 +54,49 @@ test("adjacent windows communicate incomplete coverage; clearing minutes opts ou
  assert.match(flat(get("window-cards")),/Previous.*1\.666667×.*Recent.*Observed burn: Unknown.*No observed requests/);
  get("lookback").value="";get("lookback").listeners.input();assert.equal(get("results").hidden,true);
  await submit();assert.equal("lookback_minutes" in requests[1],false);assert.equal(get("window-comparison").hidden,true);
+});
+
+
+test("failure contributors show observed shares and jump to the original timeline bucket",async()=>{
+ const result=report(false);
+ result.expected_buckets=102;
+ result.buckets=Array.from({length:102},(_,i)=>({start:"bucket "+i,state:"observed",requests:100,failures:i===67?20:0,failure_percent:q(i===67?"20":"0")}));
+ result.failure_contributors={status:"observed_failures",failed_buckets:6,represented_failures:20,other_failures:5,represented_share_percent:q("80"),top:[{
+ bucket_index:67,start:"bucket 67",requests:100,failures:20,observed_failure_share_percent:q("80"),failure_percent:q("20"),burn_ratio:q("200")
+ }]};
+ const raw=JSON.stringify(result);
+ const {get,submit,downloads}=harness(async()=>({ok:true,text:async()=>raw}));
+ await submit();
+ assert.equal(get("failure-contributors").hidden,false);
+ assert.match(get("contributors-summary").textContent,/20 of 25 observed failures \(80%\).*5 observed failures.*Missing intervals remain unknown/);
+ const card=get("contributor-cards").children[0];
+ assert.match(flat(card),/bucket 67.*20 of 100 requests failed.*80% of observed failures.*Baseline burn: 200×/);
+ const jump=card.children.at(-1);
+ jump.click();
+ assert.equal(get("pageinfo").textContent,"51–100 of 102 buckets");
+ const rows=get("rows").children;
+ assert.equal(rows[17].children[0].textContent,"bucket 67");
+ assert.equal(rows[17].focused,true);
+ get("download").click();
+ assert.equal(await downloads[0].text(),raw);
+ get("csv").listeners.input();
+ assert.equal(get("results").hidden,true);
+ jump.click(); // stale detached button cannot change current report.
+ assert.equal(get("pageinfo").textContent,"51–100 of 102 buckets");
+});
+
+test("no traffic and no observed failures are distinguished; legacy report hides diagnostics",async()=>{
+ const r=report(false);
+ const {get,submit}=harness(async()=>({ok:true,text:async()=>JSON.stringify(r)}));
+ for(const [status,message] of [["no_observed_traffic",/failure attribution is unknown/],["no_observed_failures",/No failed requests in the supplied traffic/]]){
+ r.failure_contributors={status,top:[],represented_share_percent:null};
+ await submit();
+ assert.equal(get("failure-contributors").hidden,false);
+ assert.match(get("contributors-summary").textContent,message);
+ assert.match(get("contributors-summary").textContent,/Missing intervals remain unknown/);
+ assert.equal(get("contributor-cards").children.length,0);
+ }
+ delete r.failure_contributors;
+ await submit();
+ assert.equal(get("failure-contributors").hidden,true);
 });

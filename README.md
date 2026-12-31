@@ -82,6 +82,25 @@ lower/higher/unchanged only if both windows have full bucket coverage and
 nonzero observed traffic; otherwise direction is unknown even if partial
 observed burn can be shown. It is not an alert, prediction, or uptime guarantee.
 
+## Observed failure contributors
+
+The report also identifies up to five observed buckets with the largest
+failed-request counts (earliest UTC bucket wins ties). Each entry includes
+its zero-based timeline index, request and failure counts, exact share of
+all observed failures, failure percentage and baseline-target burn. The
+summary includes the number of positive-failure buckets, combined share
+and count represented by the top five, and remaining observed failures.
+It excludes missing, zero-traffic and zero-failure buckets. With no observed
+requests or no observed failures, the list is empty and the share is null,
+rather than reporting an invented percentage.
+
+The UI links each ranked interval to its original timeline page, and the
+JSON download includes the same `failure_contributors` object. The ranking
+does not use the optional what-if target, and missing intervals remain
+unknown. A high-volume interval can contribute more failures even when its
+failure rate is lower. This is a diagnostic starting point, not root-cause
+analysis or a claim about failures in unobserved intervals.
+
 ## Receiver lifecycle and overload
 
 Each process admits at most four concurrent analysis requests, including
