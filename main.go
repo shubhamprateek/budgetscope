@@ -95,6 +95,7 @@ type report struct {
 	Burn                *quantity           `json:"burn_ratio"`
 	Buckets             []bucket            `json:"buckets"`
 	FailureContributors failureContributors `json:"failure_contributors"`
+	BurnEpisodes        burnEpisodes        `json:"burn_episodes"`
 }
 
 func parseTime(value string) (time.Time, error) {
@@ -224,6 +225,7 @@ func analyze(in request) (report, error) {
 		out.Scope = "complete_observed_window"
 	}
 	out.FailureContributors = summarizeContributors(out.Buckets, out.Requests, out.Failures, target)
+	out.BurnEpisodes = summarizeBurnEpisodes(out.Buckets, start, step, target)
 	baseline := calculateBudget(out.Requests, out.Failures, in.TargetPercent, target)
 	out.BudgetStatus = baseline.BudgetStatus
 	out.AllowedFailures = baseline.AllowedFailures

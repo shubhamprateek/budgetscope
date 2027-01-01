@@ -101,6 +101,29 @@ unknown. A high-volume interval can contribute more failures even when its
 failure rate is lower. This is a diagnostic starting point, not root-cause
 analysis or a claim about failures in unobserved intervals.
 
+## Sustained above-target burn
+
+The additive `burn_episodes` report identifies contiguous runs of supplied
+nonempty buckets whose exact failure rate is strictly above the baseline
+target allowance (burn > 1×). Missing buckets and observed zero traffic
+split a run because their burn is unknown; they do not prove recovery.
+Buckets exactly at the target or below it split runs. No partial-bin
+interpolation or estimation of missing requests is performed.
+
+The top five runs are ranked by bucket count (duration), then earliest UTC
+start. Each includes the original timeline start index, inclusive start,
+exclusive end, observed request/failure totals, and request-weighted exact
+burn. The total count of runs and above-target buckets plus represented
+and remaining above-target buckets reconcile with the timeline. Unknown
+buckets are counted separately. With no observed requests the status is
+`no_observed_traffic`; with traffic but no above-target bucket it is
+`no_above_target_buckets`. The dashboard links the run start to its timeline
+page, and the JSON download retains exact rational burn.
+
+This is a historical descriptive diagnostic, not alerting, root-cause
+analysis, continuous outage duration or evidence about unsupplied traffic.
+The what-if target does not change this baseline diagnostic.
+
 ## Receiver lifecycle and overload
 
 Each process admits at most four concurrent analysis requests, including
