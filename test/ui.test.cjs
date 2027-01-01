@@ -100,3 +100,36 @@ test("no traffic and no observed failures are distinguished; legacy report hides
  await submit();
  assert.equal(get("failure-contributors").hidden,true);
 });
+
+test("burn episodes show known duration, unknown gaps and jump to the original start",async()=>{
+ const r=report(false);
+ r.interval_minutes=15;r.expected_buckets=102;
+ r.buckets=Array.from({length:102},(_,i)=>i===69?{start:"bucket "+i,state:"missing",requests:null,failures:null,failure_percent:null}:{start:"bucket "+i,state:"observed",requests:100,failures:[67,68,70].includes(i)?20:0,failure_percent:q([67,68,70].includes(i)?"20":"0")});
+ r.burn_episodes={status:"observed_above_target",episodes:2,above_target_buckets:3,unknown_buckets:1,represented_buckets:3,other_above_target_buckets:0,top:[
+  {start_bucket_index:67,start:"bucket 67",end_exclusive:"bucket 69",buckets:2,observed_requests:200,observed_failures:40,burn_ratio:q("200")},
+  {start_bucket_index:70,start:"bucket 70",end_exclusive:"bucket 71",buckets:1,observed_requests:100,observed_failures:20,burn_ratio:q("200")}
+ ]};
+ const raw=JSON.stringify(r);
+ const {get,submit,downloads}=harness(async()=>({ok:true,text:async()=>raw}));
+ await submit();
+ assert.equal(get("burn-episodes").hidden,false);
+ assert.match(get("episodes-summary").textContent,/2 observed runs across 3 above-target buckets.*1 missing or zero-traffic buckets have unknown burn/);
+ const card=get("episode-cards").children[0];
+ assert.match(flat(card),/bucket 67 to bucket 69.*2 buckets · 30 minutes.*40 of 200.*200×/);
+ card.children.at(-1).click();
+ assert.equal(get("rows").children[17].focused,true);
+ get("download").click();assert.equal(await downloads[0].text(),raw);
+ get("csv").listeners.input();card.children.at(-1).click();assert.equal(get("results").hidden,true);
+});
+
+test("burn episode empty states and legacy reports remain explicit",async()=>{
+ const r=report(false);
+ const {get,submit}=harness(async()=>({ok:true,text:async()=>JSON.stringify(r)}));
+ for(const [status,message] of [["no_observed_traffic",/above-target burn is unknown/],["no_above_target_buckets",/No supplied nonempty bucket exceeded/]]){
+  r.burn_episodes={status,unknown_buckets:2,top:[]};await submit();
+  assert.match(get("episodes-summary").textContent,message);
+  assert.match(get("episodes-summary").textContent,/2 missing or zero-traffic/);
+  assert.equal(get("episode-cards").children.length,0);
+ }
+ delete r.burn_episodes;await submit();assert.equal(get("burn-episodes").hidden,true);
+});

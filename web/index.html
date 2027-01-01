@@ -36,6 +36,11 @@
 <p class="muted">Ranked by failed request count, then earliest UTC time. Shares refer only to observed failures; burn uses the baseline target. These intervals show where failures occurred, not why.</p>
 <p id="contributors-summary"></p><div id="contributor-cards" class="cards"></div>
 </div>
+<div id="burn-episodes" hidden aria-labelledby="episodes-title">
+<h3 id="episodes-title">Sustained above-target burn</h3>
+<p class="muted">Consecutive supplied buckets with observed burn strictly above 1×, ranked by duration then earliest start. Missing and zero-traffic buckets interrupt runs; they do not prove recovery. This describes the supplied buckets, not an outage or alert.</p>
+<p id="episodes-summary"></p><div id="episode-cards" class="cards"></div>
+</div>
 <div class="actions"><button id="download" type="button" class="secondary">Download exact JSON report</button></div>
 <h3>Bucket timeline</h3><p class="muted">Bars show failed-request percentage, not uptime. Missing and zero-traffic buckets have no rate.</p>
 <div id="pageinfo" role="status"></div>

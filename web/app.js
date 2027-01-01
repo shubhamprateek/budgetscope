@@ -98,6 +98,35 @@ function renderContributors(x){
  });
  }
 }
+function renderEpisodes(x){
+ const e=x.burn_episodes, cards=$("episode-cards");
+ cards.replaceChildren();$("burn-episodes").hidden=!e;
+ if(!e)return;
+ const unknown=e.unknown_buckets+" missing or zero-traffic buckets have unknown burn.";
+ if(e.status==="no_observed_traffic"){
+ $("episodes-summary").textContent="No observed requests; above-target burn is unknown. "+unknown;return;
+ }
+ if(e.status==="no_above_target_buckets"){
+ $("episodes-summary").textContent="No supplied nonempty bucket exceeded the baseline allowance. "+unknown;return;
+ }
+ $("episodes-summary").textContent=e.episodes+" observed runs across "+e.above_target_buckets+
+ " above-target buckets. The longest "+e.top.length+" runs cover "+e.represented_buckets+
+ " buckets; "+e.other_above_target_buckets+" above-target buckets are outside this list. "+unknown;
+ for(const run of e.top){
+ const card=add(cards,"article","");
+ add(card,"h4",run.start+" to "+run.end_exclusive);
+ add(card,"p",run.buckets+" buckets · "+run.buckets*x.interval_minutes+" minutes (end exclusive)");
+ add(card,"p",run.observed_failures+" of "+run.observed_requests+" requests failed");
+ add(card,"p","Observed weighted burn: "+value(run.burn_ratio,"×"),"value");
+ const jump=add(card,"button","Show start in timeline","secondary");
+ jump.type="button";jump.setAttribute("aria-label","Show run starting "+run.start+" in the timeline");
+ jump.addEventListener("click",()=>{
+ const i=run.start_bucket_index;
+ if(current!==x||!Number.isInteger(i)||i<0||i>=x.buckets.length||x.buckets[i].start!==run.start)return;
+ page=Math.floor(i/pageSize);renderPage(i);
+ });
+ }
+}
 function render(){
  const x=current;$("metrics").replaceChildren();
  $("scope").textContent={
@@ -114,7 +143,7 @@ function render(){
  ["Burn ratio",value(x.burn_ratio,"×")],["Budget status",budgetStatus(x.budget_status)]
  ];
  for(const [label,text] of cards){const card=add($("metrics"),"article","");add(card,"p",label,"muted");add(card,"p",text,"value")}
- renderScenarios(x);renderWindows(x);renderContributors(x);page=0;renderPage();$("results").hidden=false;
+ renderScenarios(x);renderWindows(x);renderContributors(x);renderEpisodes(x);page=0;renderPage();$("results").hidden=false;
 }
 function renderPage(focusIndex=-1){
  if(!current)return;
